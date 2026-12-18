@@ -1,0 +1,149 @@
+name: gerion-cbom
+description: Inventory the cryptography in Java, Kotlin and Python code as a CycloneDX CBOM and check it for post-quantum readiness.
+author: gerion-appsec
+branding:
+  icon: lock
+  color: purple
+
+inputs:
+  path:
+    description: Directory to scan, relative to the workspace.
+    default: "."
+  version:
+    description: gerion-cbom version from PyPI ("0.8.0" or "0.8.*"), a specifier (">=0.8,<0.9") or "latest".
+    default: "0.8.0"
+  spec-version:
+    description: CycloneDX version of the CBOM, 1.6 or 1.7.
+    default: "1.7"
+  output:
+    description: Path of the CBOM to write.
+    default: cbom.json
+  fail-on-partial:
+    description: Fail when some files could not be read.
+    default: "false"
+  check:
+    description: Evaluate the post-quantum policy on the CBOM.
+    default: "true"
+  profile:
+    description: Policy profile, default, nist-ir-8547 or cnsa-2.0.
+    default: default
+  cnsa-category:
+    description: CNSA 2.0 system category. Only with the cnsa-2.0 profile.
+    default: ""
+  fail-before:
+    description: Deny only weak assets and assets whose deadline is this year or earlier. Empty denies every asset that is not quantum-safe.
+    default: ""
+  fail-on-denied:
+    description: Fail the step when the policy denies an asset. With false, the findings are reported without failing.
+    default: "true"
+  sarif:
+    description: Path of the SARIF report of the check.
+    default: cbom.sarif
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning. Needs the security-events write permission.
+    default: "true"
+  upload-artifact:
+    description: Upload the CBOM as a workflow artifact named cbom.
+    default: "true"
+  python-version:
+    description: Python version used to run gerion-cbom (3.12 or later).
+    default: "3.12"
+
+outputs:
+  cbom:
+    description: Path of the CBOM.
+    value: ${{ steps.scan.outputs.cbom }}
+  sarif:
+    description: Path of the SARIF report, empty without the check.
+    value: ${{ steps.check.outputs.sarif }}
+  denied:
+    description: Number of assets the policy denied, empty without the check.
+    value: ${{ steps.check.outputs.denied }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install gerion-cbom
+      id: install
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        python -m venv "$RUNNER_TEMP/gerion-cbom"
+        bin="$RUNNER_TEMP/gerion-cbom/bin"
+        if [ -d "$RUNNER_TEMP/gerion-cbom/Scripts" ]; then bin="$RUNNER_TEMP/gerion-cbom/Scripts"; fi
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+        case "$VERSION" in
+          latest) requirement="gerion-cbom" ;;
+          [0-9]*) requirement="gerion-cbom==$VERSION" ;;
+          *) requirement="gerion-cbom$VERSION" ;;
+        esac
+        "$bin/python" -m pip install --quiet --disable-pip-version-check "$requirement"
+        "$bin/gerion-cbom" --version
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        GERION_CBOM_BIN: ${{ steps.install.outputs.bin }}
+        SCAN_PATH: ${{ inputs.path }}
+        OUTPUT: ${{ inputs.output }}
+        SPEC_VERSION: ${{ inputs.spec-version }}
+        FAIL_ON_PARTIAL: ${{ inputs.fail-on-partial }}
+      run: |
+        args=(scan "$SCAN_PATH" --output "$OUTPUT" --spec-version "$SPEC_VERSION" --quiet)
+        if [ "$FAIL_ON_PARTIAL" = true ]; then args+=(--fail-on-partial); fi
+        "$GERION_CBOM_BIN/gerion-cbom" "${args[@]}"
+        echo "cbom=$OUTPUT" >> "$GITHUB_OUTPUT"
+
+    - name: Check
+      id: check
+      if: inputs.check == 'true'
+      shell: bash
+      env:
+        GERION_CBOM_BIN: ${{ steps.install.outputs.bin }}
+        OUTPUT: ${{ inputs.output }}
+        SARIF: ${{ inputs.sarif }}
+        PROFILE: ${{ inputs.profile }}
+        CNSA_CATEGORY: ${{ inputs.cnsa-category }}
+        FAIL_BEFORE: ${{ inputs.fail-before }}
+      run: |
+        args=(check "$OUTPUT" --profile "$PROFILE")
+        if [ -n "$CNSA_CATEGORY" ]; then args+=(--cnsa-category "$CNSA_CATEGORY"); fi
+        if [ -n "$FAIL_BEFORE" ]; then args+=(--fail-before "$FAIL_BEFORE"); fi
+        cli="$GERION_CBOM_BIN/gerion-cbom"
+        status=0
+        "$cli" "${args[@]}" --format sarif --output "$SARIF" || status=$?
+        if [ "$status" -ne 0 ] && [ "$status" -ne 4 ]; then exit "$status"; fi
+        "$cli" "${args[@]}" || true
+        denied=$("$GERION_CBOM_BIN/python" -c 'import json,sys; print(sum(len(r["results"]) for r in json.load(open(sys.argv[1]))["runs"]))' "$SARIF")
+        {
+          echo "sarif=$SARIF"
+          echo "denied=$denied"
+          echo "status=$status"
+        } >> "$GITHUB_OUTPUT"
+
+    - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      if: always() && inputs.check == 'true' && inputs.upload-sarif == 'true' && steps.check.outputs.sarif != ''
+      with:
+        sarif_file: ${{ steps.check.outputs.sarif }}
+        category: gerion-cbom
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: always() && inputs.upload-artifact == 'true' && steps.scan.outputs.cbom != ''
+      with:
+        name: cbom
+        path: ${{ steps.scan.outputs.cbom }}
+
+    - name: Fail on denied assets
+      if: inputs.check == 'true' && inputs.fail-on-denied == 'true' && steps.check.outputs.status == '4'
+      shell: bash
+      env:
+        DENIED: ${{ steps.check.outputs.denied }}
+      run: |
+        echo "::error title=gerion-cbom::The policy denied $DENIED cryptographic asset(s)."
+        exit 4
