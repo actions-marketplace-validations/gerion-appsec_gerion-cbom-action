@@ -66,7 +66,7 @@ The profiles and their deadlines are in the [policy reference](https://github.co
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `path` | `.` | Directory to scan, relative to the workspace. |
-| `version` | `0.8.0` | gerion-cbom version from PyPI: `0.8.0`, `0.8.*`, a specifier such as `>=0.8,<0.9`, or `latest`. |
+| `version` | `0.9.0` | gerion-cbom version from PyPI: `0.9.0`, `0.9.*`, a specifier such as `>=0.9,<0.10`, or `latest`. |
 | `spec-version` | `1.7` | CycloneDX version of the CBOM: `1.6` or `1.7`. |
 | `output` | `cbom.json` | Path of the CBOM. |
 | `fail-on-partial` | `false` | Fail when some files could not be read. |

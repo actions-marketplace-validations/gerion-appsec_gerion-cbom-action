@@ -10,8 +10,8 @@ inputs:
     description: Directory to scan, relative to the workspace.
     default: "."
   version:
-    description: gerion-cbom version from PyPI ("0.8.0" or "0.8.*"), a specifier (">=0.8,<0.9") or "latest".
-    default: "0.8.0"
+    description: gerion-cbom version from PyPI ("0.9.0" or "0.9.*"), a specifier (">=0.9,<0.10") or "latest".
+    default: "0.9.0"
   spec-version:
     description: CycloneDX version of the CBOM, 1.6 or 1.7.
     default: "1.7"
